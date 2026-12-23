@@ -1,5 +1,4 @@
 """PID 1 da VM de teste: pluga o dongle virtual e exercita o jblq610 real."""
-import glob
 import json
 import os
 import subprocess
@@ -47,8 +46,7 @@ def testar():
         subprocess.run(["modprobe", m], check=True)
     subprocess.Popen(["/usr/lib/systemd/systemd-udevd"], stderr=subprocess.DEVNULL)
     time.sleep(1)
-    debs = glob.glob("/src/dist/*.deb")
-    subprocess.run(["dpkg", "-i", *debs] if debs else ["sh", "/src/instalar.sh"], check=True)
+    subprocess.run(["dpkg", "-i", "/src/jblq610.deb"], check=True)
     assert "não encontrado" in cli("status", rc=1)
 
     fw = Firmware()

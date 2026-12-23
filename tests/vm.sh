@@ -1,8 +1,8 @@
 #!/bin/sh
-# Roda DENTRO do contêiner: monta um initramfs e testa no kernel do Ubuntu.
+# Roda DENTRO do contêiner, com o .deb já em dist/: monta um initramfs e testa no kernel do Ubuntu.
 set -eu
-mkdir -p /r/src && cp -r /src/jblq610 /src/instalar.sh /src/udev /src/tests /r/src/
-if [ -d /src/dist ]; then cp -r /src/dist /r/src/; fi
+mkdir -p /r/src && cp -r /src/tests /r/src/
+cp "$(find /src/dist -name '*.deb' | sort -V | tail -1)" /r/src/jblq610.deb
 cd /
 { printf 'usr\0var\0var/lib\0'; find bin sbin lib lib64 etc var/lib/dpkg usr/bin usr/sbin usr/lib usr/lib64 -xdev \
     \( -path usr/lib/x86_64-linux-gnu/qemu -o -path usr/lib/x86_64-linux-gnu/dri -o -name 'qemu*' \

@@ -55,8 +55,27 @@ O app envia sem apagar antes [QE]. Segmento inicial do quadro *i* de *n*: `ceil(
 `53`-`58` (gravação de firmware), `59` (reboot), `5A` (número de série), `60` (reset de fábrica). A
 ferramenta só escreve `4B`, `4C`, `4D`, `5D` e `75`; qualquer outro ID é recusado no código.
 
-## Equalizador
+## Áudio
 
-Roda no PC, não no headset [QE]: 10 filtros peaking, Q = 1, em 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k e
-16 kHz. O app usa um limiter contra saturação; aqui o ganho é reduzido pelo pico da curva, então os
-presets soam mais baixos que sem EQ.
+Nada disto passa pelo HID: no Windows roda no QuantumENGINE, no PC [QE]. Do aplicativo foram usados só
+valores numéricos de configuração.
+
+**EQ da saída** [QE]: 10 filtros peaking, Q = 1, em 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k e 16 kHz. O app usa
+um limiter contra saturação; aqui o ganho é reduzido pelo pico da curva.
+
+**Surround.** Caixas no layout "Dolby 7.1" [QE]: frontais ±30°, laterais ±90°, traseiras ±150°. Correção do
+driver do 610 nesse caminho (`EqConfig-Q610.xml`) [QE]:
+
+| Frequência | Ganho | Q |
+|---|---|---|
+| 360 Hz | +3,5 dB | 2,5 |
+| 2 kHz | -2 dB | 1,4 |
+| 13 kHz | +5 dB | 0,8 |
+
+A espacialização é nossa: HRTF MIT KEMAR lida pela libmysofa, equalizada para campo difuso, com graves
+abaixo de 200 Hz levados a ganho plano, em 14 convoluções. LFE nos dois ouvidos com ganho 0,7.
+
+**Microfone.** EQ com 5 filtros peaking em 200, 500, 2k, 4k e 6 kHz, Q = 0,98, e gate em -54, -48 e -42 dB
+[QE]. Redução de ruído 40, 60 e 80 [QE]; ler esses números como porcentagem é [inferido]. O algoritmo da JBL
+foi trocado pelo RNNoise: a porcentagem mistura o sinal limpo com o original alinhado no tempo, então 80 %
+dá cerca de -14 dB de ruído.

@@ -1,12 +1,10 @@
-#!/usr/bin/env python3
-"""jblq610 - controle do JBL Quantum 610 Wireless no Linux.
+"""Núcleo do jblq610: controle do JBL Quantum 610 Wireless no Linux.
 
 Fala com o dongle USB (0ecb:205c) por feature reports HID via /dev/hidraw, o
 mesmo canal usado pelo JBL QuantumENGINE. Só usa a biblioteca padrão do Python.
 O protocolo está documentado em docs/PROTOCOLO.md.
 """
 import argparse
-import cmath
 import errno
 import fcntl
 import glob
@@ -16,11 +14,10 @@ import os
 import platform
 import re
 import select
-import subprocess
 import sys
 import time
 
-VERSAO = "0.1.2"
+VERSAO = "0.2.0"
 SYSFS = os.environ.get("JBLQ610_SYSFS", "/sys")
 
 VID = 0x0ECB
@@ -57,29 +54,6 @@ PRESETS_LUZ = {
     "sniper": (100, [(77, 128, 0, 0, 0), (0, 0, 0, 0, 4), (0, 128, 73, 0, 7)]),
     "spectrum": (60, [(30, 255, 0, 0, 0), (255, 0, 0, 0, 2), (191, 0, 134, 0, 4),
                       (51, 0, 255, 0, 6), (0, 255, 255, 0, 8)]),
-}
-
-BANDAS = (31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
-PRESETS_EQ = {
-    "flat": (0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
-    "bass-boost": (6, 6, 4, 2, 0, 0, 0, 2, 1, 0),
-    "cinematic": (4, 3, 2, 0, -1, 1, 2, -1, -2, -2),
-    "fps": (-5, -3, -1, 0, -1, 1, 4, 2, -1, 0),
-    "moba": (3, 4, 2, 1, -1, -1, 1, 2, -3, -3),
-    "rpg": (3, 3, 3, 0, -2, -2, -2, 1, 2, -2),
-    "ln3-immersion": (4, 5, 4, 1, -3, -2, 1, 3, 1, -2),
-    "ln3-thrill": (1, 0, -1, -5, 2, 1, 3, 4, 2, 1),
-    "cs2": (-6, -4, -3, -2, 2, 3, 4, 4, 3, 0),
-    "lol": (2, 3, 1, -3, -4, 1, 2, 4, 1, -3),
-    "dota2": (4, 3, 1, -4, -1, 3, 4, 1, 3, -4),
-    "fortnite": (-4, 3, 2, -3, -4, 3, 3, 4, 2, -4),
-    "valorant": (-3, 4, 3, -2, -1, 1, 3, 4, 1, -4),
-    "wow": (3, 2, 2, -1, -2, -1, 1, 3, -2, -2),
-    "pubg": (-1, -2, -1, -1, 2, 3, 0, 5, 4, -2),
-    "gta5": (-1, 1, 2, -3, 3, 4, 3, 3, 2, -2),
-    "apex": (-6, 3, 2, -3, 2, 1, 2, 4, 1, -4),
-    "overwatch2": (2, 2, -4, 2, -6, 4, 6, 5, 2, -4),
-    "tarkov": (-4, 3, -3, 6, 3, 1, 3, 6, 2, 1),
 }
 
 
@@ -293,129 +267,6 @@ def aplicar_luz(h, velocidade, frames):
         h.escrever(LUZ_SET, 1)
 
 
-# ---------------------------------------------------------------- equalizador
-# O EQ do QuantumENGINE roda no Windows, não no headset. Aqui os mesmos
-# presets viram um sink virtual do PipeWire.
-
-EQ_SINK = "jblq610_eq"
-
-
-def eq_conf_path():
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "pipewire", "filter-chain.conf.d", "jblq610-eq.conf")
-
-
-def ganho_db(ganhos, f, fs=48000.0):
-    """Resposta em dB dos 10 filtros peaking (Q=1) em cascata."""
-    z = cmath.exp(-2j * math.pi * f / fs)
-    h = 1
-    for f0, g in zip(BANDAS, ganhos):
-        a = 10 ** (g / 40)
-        w = 2 * math.pi * f0 / fs
-        al, c = math.sin(w) / 2, -2 * math.cos(w)
-        h *= ((1 + al * a) + c * z + (1 - al * a) * z * z) / \
-             ((1 + al / a) + c * z + (1 - al / a) * z * z)
-    return 20 * math.log10(abs(h))
-
-
-def preamp(ganhos):
-    """Atenuação que impede o EQ de saturar (o app da JBL usa um limiter)."""
-    pico = max(ganho_db(ganhos, 20 * 1000 ** (i / 400)) for i in range(401))
-    return -math.ceil(max(pico, 0) * 10) / 10
-
-
-def eq_conf(ganhos, alvo):
-    nos = [f'{{ type = builtin name = pre label = bq_highshelf '
-           f'control = {{ "Freq" = 0 "Q" = 1.0 "Gain" = {preamp(ganhos)} }} }}']
-    nos += [f'{{ type = builtin name = b{i} label = bq_peaking '
-            f'control = {{ "Freq" = {f} "Q" = 1.0 "Gain" = {float(g)} }} }}'
-            for i, (f, g) in enumerate(zip(BANDAS, ganhos))]
-    nomes = ["pre"] + [f"b{i}" for i in range(len(BANDAS))]
-    links = [f'{{ output = "{a}:Out" input = "{b}:In" }}' for a, b in zip(nomes, nomes[1:])]
-    sep = "\n                    "
-    return f"""# Gerado por jblq610. Remova com: jblq610 eq off
-context.modules = [
-    {{ name = libpipewire-module-filter-chain
-        args = {{
-            node.description = "JBL Quantum 610 (EQ)"
-            media.name = "JBL Quantum 610 (EQ)"
-            filter.graph = {{
-                nodes = [
-                    {sep.join(nos)}
-                ]
-                links = [
-                    {sep.join(links)}
-                ]
-            }}
-            audio.channels = 2
-            audio.position = [ FL FR ]
-            capture.props = {{
-                node.name = "{EQ_SINK}"
-                media.class = Audio/Sink
-            }}
-            playback.props = {{
-                node.name = "{EQ_SINK}_saida"
-                node.passive = true
-                node.dont-fallback = true
-                node.linger = true
-                target.object = {json.dumps(alvo)}
-            }}
-        }}
-    }}
-]
-"""
-
-
-def _num(v):
-    try:
-        return int(str(v), 0)
-    except ValueError:
-        return None
-
-
-def achar_sink(objs):
-    """node.name da saída "Game" (estéreo) do 610 num pw-dump."""
-    props = [(o.get("id"), o.get("type", ""), (o.get("info") or {}).get("props") or {})
-             for o in objs]
-    devs = {i for i, t, p in props if t.endswith(":Device")
-            and _num(p.get("device.vendor.id")) == VID
-            and _num(p.get("device.product.id")) == PID_DONGLE}
-    sinks = [p for _, t, p in props if t.endswith(":Node") and p.get("media.class") == "Audio/Sink"
-             and _num(p.get("device.id")) in devs]
-    sinks.sort(key=lambda p: _num(p.get("alsa.device", p.get("api.alsa.pcm.device", 0))) or 0)
-    return sinks[0]["node.name"] if sinks else None
-
-
-def rodar(*cmd):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-    except FileNotFoundError:
-        raise Erro(f"Comando não encontrado: {cmd[0]} (o EQ precisa do PipeWire)") from None
-    except subprocess.TimeoutExpired:
-        raise Erro(f"Tempo esgotado: {' '.join(cmd)}") from None
-
-
-def reiniciar_filtro():
-    r = rodar("systemctl", "--user", "restart", "filter-chain.service")
-    if r.returncode:
-        raise Erro("Não consegui reiniciar filter-chain.service: " + r.stderr.strip())
-
-
-def eq_ligar(ganhos):
-    r = rodar("pw-dump")
-    try:
-        alvo = achar_sink(json.loads(r.stdout))
-    except ValueError:
-        raise Erro("pw-dump falhou; o PipeWire está rodando? " + r.stderr.strip()) from None
-    if not alvo:
-        raise Erro("Não achei a saída de áudio do Quantum 610 no PipeWire.")
-    caminho = eq_conf_path()
-    os.makedirs(os.path.dirname(caminho), exist_ok=True)
-    with open(caminho, "w") as f:
-        f.write(eq_conf(ganhos, alvo))
-    reiniciar_filtro()
-
-
 # ------------------------------------------------------------------ comandos
 
 def sim_nao(v, sim, nao):
@@ -474,31 +325,52 @@ def cmd_luz(a):
     print("Pronto.")
 
 
-def cmd_eq(a):
-    if a.preset == "lista":
-        for n, g in PRESETS_EQ.items():
-            print(f"{n:15}" + " ".join(f"{x:+3d}" for x in g))
-    elif a.preset == "off":
-        try:
-            os.remove(eq_conf_path())
-        except FileNotFoundError:
-            print("O EQ já estava desligado.")
-            return
-        reiniciar_filtro()
-        print("EQ removido.")
-    else:
-        if a.preset == "custom":
-            if len(a.ganhos) != len(BANDAS) or not all(-12 <= g <= 12 for g in a.ganhos):
-                raise Erro("Use: jblq610 eq custom -- G1 ... G10 (dB, de -12 a 12), bandas: "
-                           + " ".join(map(str, BANDAS)))
-            ganhos = a.ganhos
-        elif a.ganhos:
+def _escolher_eq(nome, ganhos, presets, bandas):
+    """Valor de estado para um EQ a partir dos argumentos da linha de comando."""
+    if nome == "off":
+        return None
+    if nome != "custom":
+        if ganhos:
             raise Erro("Ganhos só são aceitos com 'custom'.")
-        else:
-            ganhos = PRESETS_EQ[a.preset]
-        eq_ligar(ganhos)
-        print(f"EQ '{a.preset}' ativo. Escolha a saída \"JBL Quantum 610 (EQ)\" "
-              "em Configurações > Som.")
+        return {"preset": nome, "ganhos": list(presets[nome])}
+    if len(ganhos) != len(bandas) or not all(-12 <= g <= 12 for g in ganhos):
+        raise Erro(f"'custom' precisa de {len(bandas)} ganhos em dB, de -12 a 12, para as bandas: "
+                   + " ".join(map(str, bandas)))
+    return {"preset": "custom", "ganhos": ganhos}
+
+
+def cmd_eq(a):
+    from . import audio
+    if a.preset == "lista":
+        for n, g in audio.PRESETS_EQ.items():
+            print(f"{n:15}" + " ".join(f"{x:+3d}" for x in g))
+        return
+    audio.mudar(eq=_escolher_eq(a.preset, a.ganhos, audio.PRESETS_EQ, audio.BANDAS))
+    print(f"EQ: {a.preset}")
+
+
+def cmd_surround(a):
+    from . import audio
+    if a.acao == "teste":
+        print("Ouça: frente esquerda, centro, frente direita, lado direito, trás direita, "
+              "trás esquerda, lado esquerdo.")
+        audio.testar_surround()
+        return
+    audio.mudar(surround=a.acao == "on")
+    print("Surround: " + ("ligado" if a.acao == "on" else "desligado"))
+
+
+def cmd_mic(a):
+    from . import audio
+    if a.acao == "teste":
+        print("Fale por 5 segundos...", flush=True)
+        audio.testar_mic(ao_tocar=lambda: print("Tocando a gravação.", flush=True))
+    elif a.acao == "eq":
+        audio.mudar(mic_eq=_escolher_eq(a.preset, a.ganhos, audio.PRESETS_MIC, audio.BANDAS_MIC))
+        print(f"EQ do microfone: {a.preset}")
+    else:
+        audio.mudar(**{"reducao" if a.acao == "ruido" else "gate": a.nivel})
+        print(f"{'Redução de ruído' if a.acao == 'ruido' else 'Noise gate'}: {a.nivel}")
 
 
 # ------------------------------------------------------------- teste guiado
@@ -600,14 +472,16 @@ def cmd_teste(a):
 
         log("\n== PipeWire")
         try:
-            dump = json.loads(rodar("pw-dump").stdout or "[]")
-            log(f"  saída escolhida para o EQ: {achar_sink(dump)}")
+            from . import audio
+            dump = audio.pw_dump()
+            log(f"  saída: {audio.achar_no(dump, 'Audio/Sink')}")
+            log(f"  microfone: {audio.achar_no(dump, 'Audio/Source')}")
             for o in dump:
                 p = (o.get("info") or {}).get("props") or {}
                 if "610" in str(p.get("node.description", "")) + str(p.get("node.name", "")):
                     log(f"  {p.get('media.class')} {p.get('node.name')} "
                         f"alsa.device={p.get('alsa.device')}")
-        except (Erro, ValueError) as e:
+        except Erro as e:
             log(f"  indisponível: {e}")
         log("\nFIM")
     print(f"\nRelatório salvo em {nome}. Envie esse arquivo.")
@@ -644,10 +518,25 @@ def montar_parser():
     x.add_argument("--efeito", choices=EFEITOS, default="solido")
     x.add_argument("--velocidade", type=int, choices=(25, 50, 75, 100), default=100)
 
-    c = s.add_parser("eq", help="equalizador via PipeWire")
-    c.add_argument("preset", choices=["lista", "off", "custom", *PRESETS_EQ])
+    from . import audio
+    c = s.add_parser("eq", help="equalizador da saída")
+    c.add_argument("preset", choices=["lista", "off", "custom", *audio.PRESETS_EQ])
     c.add_argument("ganhos", nargs="*", type=float)
     c.set_defaults(f=cmd_eq)
+
+    c = s.add_parser("surround", help="surround 7.1 virtual para fone")
+    c.add_argument("acao", choices=("on", "off", "teste"))
+    c.set_defaults(f=cmd_surround)
+
+    c = s.add_parser("mic", help="redução de ruído, gate e EQ do microfone")
+    c.set_defaults(f=cmd_mic)
+    t = c.add_subparsers(dest="acao", required=True)
+    t.add_parser("ruido", help="redução de ruído").add_argument("nivel", choices=audio.REDUCAO)
+    t.add_parser("gate", help="silencia abaixo de um volume").add_argument("nivel", choices=audio.GATE)
+    x = t.add_parser("eq")
+    x.add_argument("preset", choices=["off", "custom", *audio.PRESETS_MIC])
+    x.add_argument("ganhos", nargs="*", type=float)
+    t.add_parser("teste", help="grava 5 s e toca de volta")
 
     c = s.add_parser("teste", help="teste guiado que gera um relatório")
     c.add_argument("--saida", metavar="ARQUIVO")
@@ -673,6 +562,3 @@ def main(argv=None):
         return 130
     return 0
 
-
-if __name__ == "__main__":
-    sys.exit(main())

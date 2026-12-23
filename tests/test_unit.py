@@ -1,9 +1,8 @@
 """Testes sem hardware: python3 -m unittest discover -s tests"""
 import builtins
 import contextlib
-import importlib.machinery
-import importlib.util
 import io
+import json
 import os
 import pathlib
 import sys
@@ -12,13 +11,10 @@ import unittest
 from unittest import mock
 
 AQUI = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(AQUI))
-from dongle_virtual import HID_DESC, PROIBIDOS, Firmware  # noqa: E402
-
 sys.dont_write_bytecode = True
-_l = importlib.machinery.SourceFileLoader("jblq610", str(AQUI.parent / "jblq610"))
-j = importlib.util.module_from_spec(importlib.util.spec_from_loader("jblq610", _l))
-_l.exec_module(j)
+sys.path[:0] = [str(AQUI), str(AQUI.parent)]
+from dongle_virtual import HID_DESC, PROIBIDOS, Firmware  # noqa: E402
+from jblq610 import audio, nucleo as j  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -134,7 +130,7 @@ class Protocolo(Base):
         antes = dict(self.fw.r)
         self.eventos[:] = [b"\x06\x00", b"\x11\x01"]
         with tempfile.TemporaryDirectory() as t, mock.patch.object(builtins, "input", lambda *_: "s"), \
-                mock.patch.object(j, "SYSFS", t), mock.patch.object(j, "rodar", side_effect=j.Erro("x")):
+                mock.patch.object(j, "SYSFS", t), mock.patch.object(audio, "rodar", side_effect=j.Erro("x")):
             d = pathlib.Path(t, "class/hidraw/hidraw9/device")
             d.mkdir(parents=True)
             (d / "report_descriptor").write_bytes(HID_DESC)
@@ -149,32 +145,136 @@ class Protocolo(Base):
         self.assertEqual(self.fw.r, antes)
 
 
-class Equalizador(Base):
-    def test_resposta_e_preamp(self):
-        self.assertAlmostEqual(j.ganho_db((0,) * 9 + (6,), 16000), 6, places=6)
-        self.assertEqual(j.preamp((0,) * 10), 0)
-        for g in j.PRESETS_EQ.values():
-            pico = max(j.ganho_db(g, 20 * 1.02 ** i) for i in range(340))
-            self.assertLessEqual(pico + j.preamp(g), 0.05)
+P = "PipeWire:Interface:"
+DUMP = [
+    {"id": 1, "type": P + "Device", "info": {"props": {"device.vendor.id": "0x0ecb", "device.product.id": "0x205c"}}},
+    {"id": 2, "type": P + "Device", "info": {"props": {"device.vendor.id": "0x046d", "device.product.id": "0x205c"}}},
+    {"id": 3, "type": P + "Node", "info": {"props": {
+        "media.class": "Audio/Sink", "device.id": 1, "alsa.device": 1, "node.name": "chat"}}},
+    {"id": 4, "type": P + "Node", "info": {"props": {
+        "media.class": "Audio/Sink", "device.id": 1, "alsa.device": 0, "node.name": "game"}}},
+    {"id": 5, "type": P + "Node", "info": {"props": {"media.class": "Audio/Sink", "device.id": 2, "node.name": "x"}}},
+    {"id": 6, "type": P + "Node", "info": None},
+    {"id": 7, "type": P + "Node", "info": {"props": {
+        "media.class": "Audio/Source", "device.id": 1, "alsa.device": 0, "node.name": "mic"}}}]
 
-    def test_escolha_do_sink(self):
-        P = "PipeWire:Interface:"
-        dump = [
-            {"id": 1, "type": P + "Device", "info": {"props": {"device.vendor.id": "0x0ecb", "device.product.id": "0x205c"}}},
-            {"id": 2, "type": P + "Device", "info": {"props": {"device.vendor.id": "0x046d", "device.product.id": "0x205c"}}},
-            {"id": 3, "type": P + "Node", "info": {"props": {"media.class": "Audio/Sink", "device.id": 1, "alsa.device": 1, "node.name": "chat"}}},
-            {"id": 4, "type": P + "Node", "info": {"props": {"media.class": "Audio/Sink", "device.id": 1, "alsa.device": 0, "node.name": "game"}}},
-            {"id": 5, "type": P + "Node", "info": {"props": {"media.class": "Audio/Sink", "device.id": 2, "node.name": "x"}}},
-            {"id": 6, "type": P + "Node", "info": None}]
-        self.assertEqual(j.achar_sink(dump), "game")
-        self.assertIsNone(j.achar_sink(dump[1:2]))
+
+class Audio(Base):
+    """aplicar() contra um PipeWire falso, que cria os nós ao reiniciar."""
+
+    def setUp(self):
+        super().setUp()
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.dump, self.cmds = list(DUMP), []
+        for p in (mock.patch.dict(os.environ, XDG_CONFIG_HOME=t.name, XDG_DATA_HOME=t.name),
+                  mock.patch.object(audio, "pw_dump", lambda: self.dump),
+                  mock.patch.object(audio, "preparar_hrir", lambda: ("/h.wav", [(20.0, 3.0), (20000.0, 3.0)])),
+                  mock.patch.object(audio, "rodar", self.rodar)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def rodar(self, *cmd, **_):
+        self.cmds.append(cmd)
+        if cmd[0] == "systemctl":
+            self.dump = self.dump[:len(DUMP)] + [
+                {"id": i, "type": P + "Node", "info": {"props": {"node.name": n}}}
+                for i, n, c in ((90, audio.SAIDA, audio.conf_saida()), (91, audio.MIC, audio.conf_mic()))
+                if os.path.exists(c)]
+        return mock.Mock(returncode=0, stdout="", stderr="")
+
+    def nomes(self):
+        r = [" ".join(c[:2]) for c in self.cmds]
+        self.cmds.clear()
+        return r
+
+    def test_resposta_e_preamp(self):
+        self.assertAlmostEqual(audio.resposta_db(audio.filtros_eq((0,) * 9 + (6,)), 16000), 6, places=6)
+        self.assertEqual(audio.preamp(audio.filtros_eq((0,) * 10)), 0)
+        for g in audio.PRESETS_EQ.values():
+            f = audio.filtros_eq(g)
+            pico = max(audio.resposta_db(f, 20 * 1.02 ** i) for i in range(340))
+            self.assertLessEqual(pico + audio.preamp(f), 0.05)
+
+    def test_escolha_dos_dispositivos(self):
+        self.assertEqual(audio.achar_no(DUMP, "Audio/Sink"), "game")
+        self.assertEqual(audio.achar_no(DUMP, "Audio/Source"), "mic")
+        self.assertIsNone(audio.achar_no(DUMP[1:2], "Audio/Sink"))
+
+    def test_ciclo_da_saida(self):
+        self.assertEqual(self.cli("eq", "fps")[0], 0)
+        self.assertEqual(self.nomes(), ["systemctl --user", "wpctl set-default"])
+        conf = pathlib.Path(audio.conf_saida()).read_text()
+        self.assertIn('target.object = "game"', conf)
+        self.assertNotIn("convolver", conf)
+        # Mudar só ganhos não derruba o som.
+        self.cli("eq", "cs2")
+        self.assertEqual(self.nomes(), ["pw-cli set-param"])
+        # Mesmo estado: nada a fazer.
+        self.cli("eq", "cs2")
+        self.assertEqual(self.nomes(), [])
+        # O surround muda a estrutura, mas não rouba a saída escolhida pelo usuário.
+        self.cli("surround", "on")
+        self.assertEqual(self.nomes(), ["systemctl --user"])
+        conf = pathlib.Path(audio.conf_saida()).read_text()
+        self.assertEqual(conf.count("label = convolver"), 14)
+        self.assertIn("audio.channels = 8", conf)
+        self.cli("eq", "off")
+        self.assertTrue(os.path.exists(audio.conf_saida()))
+        self.cli("surround", "off")
+        self.assertFalse(os.path.exists(audio.conf_saida()))
+        self.assertEqual(audio.ler_estado(), audio.estado_padrao())
+
+    def test_ciclo_do_microfone(self):
+        self.assertEqual(self.cli("mic", "ruido", "alto")[0], 0)
+        self.assertEqual(self.nomes(), ["systemctl --user", "wpctl set-default"])
+        self.assertIn('target.object = "mic"', pathlib.Path(audio.conf_mic()).read_text())
+        self.assertFalse(os.path.exists(audio.conf_saida()))
+        self.cli("mic", "gate", "medio")
+        self.assertIn('"ruido:Gate" -48.0', self.cmds[-1][-1])
+        self.cli("mic", "eq", "bright")
+        self.assertIn('"m3:Gain" 6.0', self.cmds[-1][-1])
+        self.assertEqual(self.nomes(), ["pw-cli set-param"] * 2)
+        for c in (("ruido", "off"), ("gate", "off"), ("eq", "off")):
+            self.assertEqual(self.cli("mic", *c)[0], 0)
+        self.assertFalse(os.path.exists(audio.conf_mic()))
+
+    def test_dongle_ausente(self):
+        self.dump = []
+        rc, _, e = self.cli("eq", "fps")
+        self.assertEqual(rc, 1)
+        self.assertIn("dongle", e)
+        self.assertFalse(os.path.exists(audio.conf_saida()))
+        # Já configurado, continua editável sem o dongle.
+        self.dump = list(DUMP)
+        self.cli("eq", "fps")
+        self.dump = []
+        self.assertEqual(self.cli("eq", "cs2")[0], 0)
+        self.assertIn('target.object = "game"', pathlib.Path(audio.conf_saida()).read_text())
+
+    def test_estado_corrompido_vira_padrao(self):
+        arq = pathlib.Path(os.environ["XDG_CONFIG_HOME"], "jblq610/audio.json")
+        arq.parent.mkdir()
+        for t in ("", "[]", '{"eq": 3}', '{"eq": {"preset": "x", "ganhos": [99]}}'):
+            arq.write_text(t)
+            self.assertEqual(audio.ler_estado(), audio.estado_padrao(), t)
+        arq.write_text(json.dumps({"reducao": "inexistente", "gate": "alto"}))
+        self.assertEqual(audio.ler_estado(), {**audio.estado_padrao(), "gate": "alto"})
 
     def test_custom(self):
         self.assertEqual(self.cli("eq", "custom", "1", "2")[0], 1)
         self.assertEqual(self.cli("eq", "custom", *["20"] * 10)[0], 1)
-        with mock.patch.object(j, "eq_ligar") as m:
-            self.assertEqual(self.cli("eq", "custom", "--", *["-3"] * 10)[0], 0)
-            m.assert_called_once_with([-3.0] * 10)
+        self.assertEqual(self.cli("eq", "custom", *["nan"] * 10)[0], 1)
+        self.assertEqual(self.cli("eq", "fps", "3")[0], 1)
+        self.assertEqual(self.cmds, [])
+        self.assertEqual(self.cli("eq", "custom", "--", *["-3"] * 10)[0], 0)
+        self.assertEqual(audio.ler_estado()["eq"], {"preset": "custom", "ganhos": [-3.0] * 10})
+        self.assertEqual(self.cli("mic", "eq", "custom", "--", *["-2"] * 5)[0], 0)
+        self.assertEqual(audio.ler_estado()["mic_eq"]["ganhos"], [-2.0] * 5)
+
+    def test_testes_exigem_efeito_ligado(self):
+        for c in (("surround", "teste"), ("mic", "teste")):
+            self.assertEqual(self.cli(*c)[0], 1)
 
 
 if __name__ == "__main__":

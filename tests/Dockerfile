@@ -12,3 +12,7 @@ RUN mkdir /k && cd /k && apt-get download -qq linux-image-$KERNEL linux-modules-
  && (cd $M && find . -name 'modules.*' -o -name 'vhci-hcd.ko*' -o -name 'usbip-core.ko*' \
      -o -name 'usbhid.ko*' -o -name 'hid.ko*' -o -name 'hid-generic.ko*' | cpio -pdm --quiet /lib/modules/$KERNEL) \
  && depmod $KERNEL && rm -rf /k/x && apt-get install -y -qq --no-install-recommends qemu-system-x86 >/dev/null
+# Camada separada: interface gráfica, plugin do microfone e ferramentas de medição.
+RUN apt-get install -y -qq --no-install-recommends \
+    python3-gi gir1.2-adw-1 gir1.2-gtk-4.0 libmysofa1 librnnoise-dev gcc libc6-dev pkgconf make \
+    xvfb xauth imagemagick adwaita-icon-theme fonts-dejavu-core shellcheck desktop-file-utils >/dev/null

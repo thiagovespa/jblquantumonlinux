@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=JBL Quantum 610
+Comment=Surround, equalizador, microfone e luzes do headset
+Exec=jblq610-gui
+Icon=io.github.thiagovespa.jblq610
+Categories=Settings;HardwareSettings;
+Keywords=headset;fone;jbl;surround;equalizador;
+StartupNotify=true

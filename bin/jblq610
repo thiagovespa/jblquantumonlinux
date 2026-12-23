@@ -1,0 +1,12 @@
+#!/usr/bin/python3
+import os
+import sys
+
+base = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+instalado = os.path.join(base, "share", "jblq610")
+sys.path.insert(0, instalado if os.path.isdir(instalado) else base)
+sys.dont_write_bytecode = True
+
+from jblq610.nucleo import main  # noqa: E402
+
+sys.exit(main())
