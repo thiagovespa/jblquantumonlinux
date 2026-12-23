@@ -13,6 +13,7 @@ mkdir -p dist "$R/DEBIAN"
 install -Dm755 jblq610 "$R/usr/bin/jblq610"
 install -Dm644 udev/70-jbl-quantum610.rules "$R/usr/lib/udev/rules.d/70-jbl-quantum610.rules"
 install -Dm644 README.md "$R/usr/share/doc/jblq610/README.md"
+install -Dm644 LICENSE "$R/usr/share/doc/jblq610/copyright"
 install -Dm644 docs/PROTOCOLO.md "$R/usr/share/doc/jblq610/docs/PROTOCOLO.md"
 
 cat > "$R/DEBIAN/control" <<EOF
@@ -49,4 +50,4 @@ chmod 755 "$R/DEBIAN/postinst" "$R/DEBIAN/postrm"
 dpkg-deb --root-owner-group --build "$R" "dist/jblq610_${V}_all.deb"
 
 tar czf "dist/jblq610-$V.tar.gz" --owner=0 --group=0 --exclude=__pycache__ \
-    --transform "s,^,jblq610-$V/," README.md jblq610 instalar.sh empacotar.sh udev docs tests
+    --transform "s,^,jblq610-$V/," LICENSE README.md jblq610 instalar.sh empacotar.sh udev docs tests

@@ -12,7 +12,7 @@ Python puro: não há driver de kernel nem dependências para compilar.
 Baixe o `.deb` em [Releases](https://github.com/thiagovespa/jblquantumonlinux/releases) e rode:
 
 ```sh
-sudo apt install ./jblq610_0.1.1_all.deb
+sudo apt install ./jblq610_0.1.2_all.deb
 ```
 
 Desconecte e reconecte o dongle. Depois: `jblq610 status`. Para desinstalar: `sudo apt remove jblq610`
@@ -88,4 +88,6 @@ docker run --rm -v $PWD:/src:ro jblq610-vm dbus-run-session -- python3 /src/test
 
 Gerar o `.deb`: `./empacotar.sh`.
 
-Protocolo e fontes: [docs/PROTOCOLO.md](docs/PROTOCOLO.md). Projeto independente, sem vínculo com a JBL/Harman.
+Protocolo e fontes: [docs/PROTOCOLO.md](docs/PROTOCOLO.md).
+
+Licença [MIT](LICENSE). Projeto independente, sem vínculo com a JBL/Harman.

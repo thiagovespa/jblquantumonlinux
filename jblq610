@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 
-VERSAO = "0.1.1"
+VERSAO = "0.1.2"
 SYSFS = os.environ.get("JBLQ610_SYSFS", "/sys")
 
 VID = 0x0ECB
