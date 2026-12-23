@@ -1,0 +1,3 @@
+# JBL Quantum 610 Wireless (dongle 2.4 GHz): libera o hidraw para o usuário da
+# sessão gráfica. O número do arquivo precisa ser menor que 73 (73-seat-late).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0ecb", ATTRS{idProduct}=="205c", TAG+="uaccess"
